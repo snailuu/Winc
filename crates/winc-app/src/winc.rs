@@ -90,6 +90,9 @@ impl WindowProxy {
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
+    /// macOS 上在窗口 `.0` 所在的原生窗口标签组中新建空白标签页窗口。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NewWindowInTab(WindowKey),
     /// 新建一个窗口并在其中打开指定文件。
     NewWindowFile(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
@@ -920,6 +923,19 @@ impl Winc {
                     Request::NewWindow(folder) => {
                         self.new_window(event_loop, folder, None, true);
                     }
+                    Request::NewWindowInTab(parent_key) => {
+                        #[cfg(target_os = "macos")]
+                        let parent = self
+                            .by_key(parent_key)
+                            .and_then(|app| app.system_window())
+                            .cloned();
+                        #[cfg(not(target_os = "macos"))]
+                        let parent = {
+                            let _ = parent_key;
+                            None
+                        };
+                        self.new_window_with_tab(event_loop, None, None, false, parent);
+                    }
                     Request::NewWindowFile(file) => {
                         if let Some(key) = self.new_window(event_loop, None, None, true)
                             && let Some(app) = self.by_key(key)
@@ -1206,6 +1222,19 @@ impl Winc {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
+        self.new_window_with_tab(event_loop, folder, token, cascade, None)
+    }
+
+    fn new_window_with_tab(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+        tab_parent: Option<Arc<Window>>,
+    ) -> Option<WindowKey> {
+        #[cfg(not(target_os = "macos"))]
+        let _ = &tab_parent;
         let folder = folder.map(|f| winc_editor::given_path(&f));
         if let Some(key) = folder
             .as_ref()
@@ -1223,10 +1252,11 @@ impl Winc {
             }
             return None;
         };
-        // 当前窗口处于全屏时，新窗口同样进入全屏。
-        let fullscreen = (self.windows.iter())
-            .find(|slot| Some(slot.key) == self.active_key())
-            .is_some_and(|slot| slot.app.is_fullscreen());
+        // 当前窗口处于全屏时，新窗口同样进入全屏；并入已有标签组时由 AppKit 继承所属空间。
+        let fullscreen = tab_parent.is_none()
+            && (self.windows.iter())
+                .find(|slot| Some(slot.key) == self.active_key())
+                .is_some_and(|slot| slot.app.is_fullscreen());
         // 关着的窗口在开始页上，拿来用，不再建一个。
         let hidden = self
             .windows
@@ -1241,6 +1271,15 @@ impl Winc {
                 }
                 app.set_activation(token);
                 app.raise();
+                #[cfg(target_os = "macos")]
+                if let Some(parent) = tab_parent.as_ref()
+                    && let Some(child) = app.system_window()
+                {
+                    crate::macos::attach_to_tab_group(parent, child);
+                } else if fullscreen {
+                    app.enter_fullscreen();
+                }
+                #[cfg(not(target_os = "macos"))]
                 if fullscreen {
                     app.enter_fullscreen();
                 }
@@ -1290,6 +1329,10 @@ impl Winc {
         app.backup.root = template.backup_root;
         app.opening.cascade = cascade;
         app.opening.fullscreen = fullscreen;
+        #[cfg(target_os = "macos")]
+        {
+            app.opening.tab_parent = tab_parent;
+        }
         self.add(key, app);
         self.activate(key);
         let app = self.by_key(key)?;

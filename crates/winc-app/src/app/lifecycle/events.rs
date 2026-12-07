@@ -106,7 +106,8 @@ impl ApplicationHandler<UserEvent> for App {
             attributes = attributes
                 .with_titlebar_transparent(true)
                 .with_title_hidden(true)
-                .with_fullsize_content_view(true);
+                .with_fullsize_content_view(true)
+                .with_tabbing_identifier("winc");
         }
 
         let window = match event_loop.create_window(attributes) {
@@ -152,8 +153,12 @@ impl ApplicationHandler<UserEvent> for App {
         }
 
         // macOS、Windows 上没有固定主题时，窗口建好后才能查询系统外观。
+        #[cfg(target_os = "macos")]
+        crate::macos::set_app_appearance(forced_theme(&self.theme_choice));
         let theme = theme.or_else(|| window.theme()).unwrap_or(Theme::Dark);
         self.palette = self.theme_palette(theme == Theme::Dark);
+        #[cfg(target_os = "macos")]
+        crate::macos::set_window_background(&window, self.palette.frame_bg);
 
         let [_, _, terminal] = font_specs(&self.config);
 
@@ -271,6 +276,8 @@ impl ApplicationHandler<UserEvent> for App {
         if self.frame.bench.silent() {
             // 测量时窗口显示但不抢占焦点（窗口已设为透明）。
             crate::macos::show_without_focus(&window);
+        } else if let Some(parent) = self.opening.tab_parent.take() {
+            crate::macos::attach_to_tab_group(&parent, &window);
         } else {
             window.set_visible(true);
         }
@@ -653,6 +660,16 @@ impl App {
             UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, choice),
             UserEvent::FolderItem(path) => self.open_path(&path),
             UserEvent::NewWindow => self.new_window(None),
+            #[cfg(target_os = "macos")]
+            UserEvent::NewWindowInTab => {
+                if let Some(key) = self.link.key {
+                    self.link
+                        .shared
+                        .request(crate::winc::Request::NewWindowInTab(key));
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            UserEvent::NewWindowInTab => {}
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),
             // 应用层在将事件分发给窗口之前已处理。

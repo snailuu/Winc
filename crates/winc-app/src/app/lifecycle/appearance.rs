@@ -54,6 +54,8 @@ impl App {
     /// 应用主题选择：`Auto` 交由系统决定，`Dark`、`Light` 固定为指定外观。
     pub(in crate::app) fn apply_theme(&mut self, choice: ThemeChoice) {
         self.theme_choice = choice;
+        #[cfg(target_os = "macos")]
+        crate::macos::set_app_appearance(forced_theme(&choice));
         // 系统菜单、提示框和面板按窗口外观显示深浅。
         #[cfg(not(all(unix, not(target_os = "macos"))))]
         if let Some(window) = &self.window.handle {
@@ -129,6 +131,10 @@ impl App {
                 Theme::Light
             };
             window.set_theme(Some(theme));
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(window) = &self.window.handle {
+            crate::macos::set_window_background(window, self.palette.frame_bg);
         }
         self.terminal_theme_changed();
 

@@ -27,3 +27,44 @@ fn title_bar_drags_reach_the_app() {
         Bool::NO
     );
 }
+
+#[test]
+fn app_appearance_tracks_forced_theme() {
+    let read_name = || -> Option<String> {
+        // SAFETY: 在测试中查询 `NSApplication.sharedApplication.appearance.name` 均为只读公开属性。
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let app = app.as_ref()?;
+            let appearance: *mut AnyObject = msg_send![app, appearance];
+            let name: *mut AnyObject = msg_send![appearance.as_ref()?, name];
+            rust_string(name.as_ref()?)
+        }
+    };
+
+    // SAFETY: 测试结束后按之前的状态恢复 `NSApplication.appearance`。
+    let original: Option<Retained<AnyObject>> = unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        app.as_ref()
+            .and_then(|app| Retained::retain(msg_send![app, appearance]))
+    };
+
+    set_app_appearance(Some(winit::window::Theme::Dark));
+    assert_eq!(read_name().as_deref(), Some("NSAppearanceNameDarkAqua"));
+
+    set_app_appearance(Some(winit::window::Theme::Light));
+    assert_eq!(read_name().as_deref(), Some("NSAppearanceNameAqua"));
+
+    set_app_appearance(None);
+    assert_eq!(read_name(), None);
+
+    // SAFETY: 恢复测试前的 `NSApplication.appearance`。
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if let Some(app) = app.as_ref() {
+            let ptr = original
+                .as_ref()
+                .map_or(std::ptr::null_mut(), |a| Retained::as_ptr(a).cast_mut());
+            let () = msg_send![app, setAppearance: ptr];
+        }
+    }
+}

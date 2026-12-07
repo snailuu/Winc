@@ -271,6 +271,9 @@ pub enum UserEvent {
     /// 程序坞菜单中选择了「新建窗口」。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NewWindow,
+    /// 原生窗口标签页栏点击「+」新建标签页。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NewWindowInTab,
     /// 提示框中选择切换到已打开参数所指目录的另一个窗口。
     FocusFolder(PathBuf),
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。

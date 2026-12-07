@@ -18,6 +18,9 @@ type NewWindowHandler = Box<dyn Fn() + Send + Sync>;
 
 static NEW_WINDOW_HANDLER: OnceLock<NewWindowHandler> = OnceLock::new();
 
+/// 窗口原生标签页栏中点击「+」新建标签页时调用的回调；只在主线程上设置和调用。
+static NEW_TAB_HANDLER: OnceLock<NewWindowHandler> = OnceLock::new();
+
 /// 程序坞菜单；建一次，一直留着（`applicationDockMenu:` 每次弹出都来要）。
 struct DockMenu(Retained<AnyObject>);
 
@@ -34,19 +37,38 @@ static DOCK_MENU: OnceLock<DockMenu> = OnceLock::new();
 /// 程序坞菜单里「新建窗口」的动作名，添加在 `winit` 的应用委托上。
 const NEW_WINDOW_ACTION: &CStr = c"wincNewWindow:";
 
-/// 在菜单栏上加「窗口」菜单（进入全屏幕 ⌃⌘F、最小化 ⌘M、缩放、全部前置，下面是 `AppKit` 列出
-/// 的各窗口和窗口平铺项），并在程序坞菜单里加「新建窗口」，选中时调用 `new_window`。
+/// 原生窗口标签页栏里「+」按钮的动作名，添加在 `winit` 的应用委托上。
+const NEW_TAB_ACTION: &CStr = c"newWindowForTab:";
+
+/// 在菜单栏上加「窗口」菜单（进入全屏幕 ⌃⌘F、最小化 ⌘M、缩放、原生窗口标签页操作、全部前置，
+/// 下面是 `AppKit` 列出的各窗口和窗口平铺项），并在程序坞菜单里加「新建窗口」（选中时调用
+/// `open`），同时注册原生标签页栏「+」按钮的回调 `new_tab`。
 ///
 /// 必须在事件循环开始之后（`winit` 已建好菜单和应用委托）调用；只有第一次调用生效。
-pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
+pub fn add_window_menus(
+    open: impl Fn() + Send + Sync + 'static,
+    new_tab: impl Fn() + Send + Sync + 'static,
+) {
     if NEW_WINDOW_HANDLER.set(Box::new(open)).is_err() {
         return;
     }
+    let _ = NEW_TAB_HANDLER.set(Box::new(new_tab));
 
     /// 实现 `- (void)wincNewWindow:(id)sender`：程序坞菜单中「新建窗口」的动作。
     extern "C-unwind" fn new_window(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
         if let Some(open) = NEW_WINDOW_HANDLER.get() {
             open();
+        }
+    }
+
+    /// 实现 `- (void)newWindowForTab:(id)sender`：窗口标签页栏点击「+」新建标签页的动作。
+    extern "C-unwind" fn new_window_for_tab(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _sender: *mut AnyObject,
+    ) {
+        if let Some(new_tab) = NEW_TAB_HANDLER.get() {
+            new_tab();
         }
     }
 
@@ -65,6 +87,7 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
         return;
     };
     add_method(delegate, NEW_WINDOW_ACTION, new_window);
+    add_method(delegate, NEW_TAB_ACTION, new_window_for_tab);
     type DockMenuImp = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> *mut AnyObject;
     // SAFETY: `DockMenuImp` 的签名与类型编码 `@@:@` 一致：返回对象（@），参数依次为 self（@）、
     // _cmd（:）、NSApplication（@）。两者同为 `extern "C-unwind"` 函数指针，大小相同。返回的菜单
@@ -74,11 +97,15 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
         add_raw_method(delegate, sel!(applicationDockMenu:), imp, c"@@:@");
     }
 
-    // SAFETY: 本块用到的 `NSApplication`、`NSMenu`、`NSMenuItem`、`NSString` 都是公开 API；
+    // SAFETY: 本块用到的 `NSApplication`、`NSWindow`、`NSMenu`、`NSMenuItem`、`NSString` 都是公开 API；
     // 调用方保证在主线程调用。每个返回的指针先判空再使用；字符串都是以 NUL 结尾的 UTF-8 C
     // 字符串。`alloc` 出来的菜单和菜单项（引用计数 +1）加进上一级以后由上一级持有，随后
     // `release` 抵消 `alloc` 的那一次；程序坞菜单交给 `Retained` 持有。
     unsafe {
+        let () = msg_send![
+            class!(NSWindow),
+            setAllowsAutomaticWindowTabbing: objc2::runtime::Bool::YES
+        ];
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let Some(app) = app.as_ref() else {
             return;
@@ -93,8 +120,8 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
             let menu: *mut AnyObject = msg_send![menu, initWithTitle: string(title)];
             menu.as_ref()
         };
-        // 动作发给第一响应者（`target` 为空）：最小化、缩放、全部前置都是 `NSWindow`、
-        // `NSApplication` 自己的动作。
+        // 动作发给第一响应者（`target` 为空）：最小化、缩放、标签页操作、全部前置都是
+        // `NSWindow`、`NSApplication` 自己的动作。
         let add_item = |menu: &AnyObject, title: &str, action: Sel, key: &str| {
             let item: *mut AnyObject = msg_send![
                 menu,
@@ -103,6 +130,12 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
                 keyEquivalent: string(key)
             ];
             item
+        };
+        let add_separator = |menu: &AnyObject| {
+            let separator: *mut AnyObject = msg_send![class!(NSMenuItem), separatorItem];
+            if !separator.is_null() {
+                let () = msg_send![menu, addItem: separator];
+            }
         };
 
         // 「窗口」菜单。
@@ -137,8 +170,46 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
                 sel!(performZoom:),
                 "",
             );
-            let separator: *mut AnyObject = msg_send![class!(NSMenuItem), separatorItem];
-            let () = msg_send![menu, addItem: separator];
+            add_separator(menu);
+            // 原生窗口标签页动作不绑定快捷键，避免与编辑器内的文件标签快捷键冲突。
+            add_item(
+                menu,
+                winc_i18n::t!("menu-window-show-tab-bar"),
+                sel!(toggleTabBar:),
+                "",
+            );
+            add_item(
+                menu,
+                winc_i18n::t!("menu-window-show-all-tabs"),
+                sel!(toggleTabOverview:),
+                "",
+            );
+            add_separator(menu);
+            add_item(
+                menu,
+                winc_i18n::t!("menu-window-select-previous-tab"),
+                sel!(selectPreviousTab:),
+                "",
+            );
+            add_item(
+                menu,
+                winc_i18n::t!("menu-window-select-next-tab"),
+                sel!(selectNextTab:),
+                "",
+            );
+            add_item(
+                menu,
+                winc_i18n::t!("menu-window-move-tab-to-new-window"),
+                sel!(moveTabToNewWindow:),
+                "",
+            );
+            add_item(
+                menu,
+                winc_i18n::t!("menu-window-merge-all-windows"),
+                sel!(mergeAllWindows:),
+                "",
+            );
+            add_separator(menu);
             add_item(
                 menu,
                 winc_i18n::t!("menu-window-bring-all-to-front"),

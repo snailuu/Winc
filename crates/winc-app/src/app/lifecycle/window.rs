@@ -419,6 +419,10 @@ impl App {
             0
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        #[cfg(target_os = "macos")]
+        if let Some(lights) = &self.link.traffic_lights {
+            crate::layout::set_traffic_lights_end(lights.end());
+        }
         self.layout = Layout::compute(
             w,
             h,

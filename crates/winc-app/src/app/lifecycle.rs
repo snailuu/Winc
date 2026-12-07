@@ -93,6 +93,9 @@ pub(crate) struct Opening {
     pub(crate) cascade: Option<((f64, f64), f64)>,
     /// 窗口创建并显示后是否进入全屏（来源窗口处于全屏时），使用一次。
     pub(crate) fullscreen: bool,
+    /// macOS 上通过原生窗口标签页栏「+」创建窗口时，待并入的父窗口，使用一次。
+    #[cfg(target_os = "macos")]
+    pub(crate) tab_parent: Option<Arc<Window>>,
     /// 待使用的激活令牌（见 [`App::set_activation`]）。
     #[cfg(all(unix, not(target_os = "macos")))]
     activation: Option<winit::window::ActivationToken>,
