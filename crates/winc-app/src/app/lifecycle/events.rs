@@ -278,6 +278,8 @@ impl ApplicationHandler<UserEvent> for App {
             crate::macos::show_without_focus(&window);
         } else if let Some(parent) = self.opening.tab_parent.take() {
             crate::macos::attach_to_tab_group(&parent, &window);
+            self.sync_fullscreen();
+            self.sync_traffic_lights();
         } else {
             window.set_visible(true);
         }

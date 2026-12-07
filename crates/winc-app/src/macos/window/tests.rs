@@ -68,3 +68,24 @@ fn app_appearance_tracks_forced_theme() {
         }
     }
 }
+
+#[test]
+fn tabbing_preference_rules() {
+    // Manual (0): 无论是否全屏都不自动并入标签页。
+    assert!(!should_tab_for_preference(0, false));
+    assert!(!should_tab_for_preference(0, true));
+    // Always (1): 窗口模式与全屏下都并入标签页。
+    assert!(should_tab_for_preference(1, false));
+    assert!(should_tab_for_preference(1, true));
+    // InFullScreen (2): 仅在全屏下自动并入标签页。
+    assert!(!should_tab_for_preference(2, false));
+    assert!(should_tab_for_preference(2, true));
+}
+
+#[test]
+fn full_size_content_view_rules() {
+    assert!(needs_full_size_content_view(false, false));
+    assert!(!needs_full_size_content_view(false, true));
+    assert!(!needs_full_size_content_view(true, false));
+    assert!(!needs_full_size_content_view(true, true));
+}

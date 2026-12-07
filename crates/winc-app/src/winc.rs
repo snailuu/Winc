@@ -945,13 +945,13 @@ impl Winc {
                     }
                     Request::MoveToNewWindow(from, documents) => {
                         // 不能新建窗口（临时打开）时放回原来的窗口，文档不会丢。
-                        let key = self.new_window(event_loop, None, None, true);
+                        let key = self.new_window_with_tab(event_loop, None, None, true, None);
                         if let Some(app) = self.by_key(key.unwrap_or(from)) {
                             app.adopt_documents(documents.take());
                         }
                     }
                     Request::RestoreWindow(folder) => {
-                        self.new_window(event_loop, Some(folder), None, false);
+                        self.new_window_with_tab(event_loop, Some(folder), None, false, None);
                     }
                     Request::Focus(key, token) => {
                         if let Some(app) = self.by_key(key) {
@@ -1210,11 +1210,29 @@ impl Winc {
             .map(|slot| slot.key)
     }
 
+    /// 按 macOS 系统标签页偏好返回当前活跃窗口作为新窗口的标签页父窗口；无需合并或不在 macOS 上时返回 `None`。
+    fn active_tab_parent(&self) -> Option<Arc<Window>> {
+        #[cfg(target_os = "macos")]
+        {
+            let key = self.active_key()?;
+            let slot = self.windows.iter().find(|s| s.key == key)?;
+            if slot.app.window.hidden {
+                return None;
+            }
+            let window = slot.app.system_window()?;
+            crate::macos::should_open_in_tab(window).then(|| Arc::clone(window))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
+    }
+
     /// 新建一个窗口；带 `folder` 时在里面打开它。
     ///
     /// 目录已经开在某个窗口里时切到那个窗口；关着的窗口（macOS 上关掉了最后一个窗口）先拿来用。
-    /// 当前窗口处于全屏时，新窗口同样进入全屏。`cascade` 为真时新窗口相对当前窗口往右下错开，
-    /// 否则用目录记下的大小和位置。`token` 同 [`Self::open_targets`]。
+    /// 当前窗口处于全屏时，按系统标签页偏好并入标签组或同样进入全屏。`cascade` 为真时新窗口
+    /// 相对当前窗口往右下错开，否则用目录记下的大小和位置。`token` 同 [`Self::open_targets`]。
     fn new_window(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -1222,7 +1240,8 @@ impl Winc {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
-        self.new_window_with_tab(event_loop, folder, token, cascade, None)
+        let parent = self.active_tab_parent();
+        self.new_window_with_tab(event_loop, folder, token, cascade, parent)
     }
 
     fn new_window_with_tab(
@@ -1276,6 +1295,8 @@ impl Winc {
                     && let Some(child) = app.system_window()
                 {
                     crate::macos::attach_to_tab_group(parent, child);
+                    app.sync_fullscreen();
+                    app.sync_traffic_lights();
                 } else if fullscreen {
                     app.enter_fullscreen();
                 }

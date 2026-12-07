@@ -246,14 +246,27 @@ impl App {
 
     /// 窗口是否处于全屏；隐藏的窗口不算。
     pub(crate) fn is_fullscreen(&self) -> bool {
-        self.window.fullscreen && !self.window.hidden
+        if self.window.hidden {
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(window) = &self.window.handle {
+            return window.fullscreen().is_some() || crate::macos::is_fullscreen(window);
+        }
+        self.window.fullscreen
     }
 
     /// 按系统窗口更新 [`WindowState::fullscreen`]；进入、退出全屏都会改变窗口大小，在窗口大小
     /// 改变时调用。
-    pub(in crate::app) fn sync_fullscreen(&mut self) {
+    pub(crate) fn sync_fullscreen(&mut self) {
         let window = self.window.handle.as_ref();
-        self.window.fullscreen = window.is_some_and(|window| window.fullscreen().is_some());
+        #[cfg(target_os = "macos")]
+        let full = window.is_some_and(|window| {
+            window.fullscreen().is_some() || crate::macos::is_fullscreen(window)
+        });
+        #[cfg(not(target_os = "macos"))]
+        let full = window.is_some_and(|window| window.fullscreen().is_some());
+        self.window.fullscreen = full;
     }
 
     /// 让窗口进入全屏；macOS 上窗口独占一个桌面空间。
@@ -348,6 +361,14 @@ impl App {
         {
             // 每次重绘都会重新计算布局。
             window.request_redraw();
+        }
+    }
+
+    /// 主动同步红绿灯与原生标签页栏可见性。
+    #[cfg(target_os = "macos")]
+    pub(crate) fn sync_traffic_lights(&self) {
+        if let Some(lights) = &self.link.traffic_lights {
+            lights.sync();
         }
     }
 
